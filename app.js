@@ -112,83 +112,157 @@
 
   // ---------- 計分 ----------
   function score(t, rec) {
-    const dom = {}; t.domains.forEach(d => dom[d] = { n: 0, ok: 0 });
+    const dom = {}; t.domains.forEach(d => dom[d] = { n: 0, ok: 0, units: {} });
     const dif = { '易': { n: 0, ok: 0 }, '中': { n: 0, ok: 0 }, '難': { n: 0, ok: 0 } };
     let ok = 0; const wrong = [];
     t.items.forEach((q, k) => {
-      const r = rec.ans[k] === q.a; dom[q.d] = dom[q.d] || { n: 0, ok: 0 };
-      dom[q.d].n++; dif[q.v].n++; if (r) { ok++; dom[q.d].ok++; dif[q.v].ok++; } else wrong.push(k);
+      const r = rec.ans[k] === q.a; const D = dom[q.d] = dom[q.d] || { n: 0, ok: 0, units: {} };
+      D.n++; dif[q.v].n++; if (r) { ok++; D.ok++; dif[q.v].ok++; } else wrong.push(k);
+      const u = q.u || q.d; const U = D.units[u] = D.units[u] || { n: 0, ok: 0, wrong: [], p: q.p };
+      U.n++; if (r) U.ok++; else U.wrong.push(k);
     });
+    for (const d in dom) dom[d].pct = Math.round(dom[d].ok / dom[d].n * 100);
     return { ok, n: t.items.length, pct: Math.round(ok / t.items.length * 100), dom, dif, wrong };
   }
-  const level = p => p >= 80 ? ['精熟', 'lv-a'] : p >= 60 ? ['尚可', 'lv-b'] : ['需加強', 'lv-c'];
+  const level = p => p >= 80 ? ['精熟', 'lv-a', 'g'] : p >= 60 ? ['尚可', 'lv-b', 'y'] : ['需加強', 'lv-c', 'r'];
   const mins = rec => Math.max(1, Math.round((rec.end - rec.start) / 60000));
   const dstr = ts => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const adv = (t, d) => ADVICE[t.subject == '英語' && d == '閱讀理解' ? '閱讀理解_en' : d] || '';
+  const overall = p => p >= 85 ? '整體表現優秀，基礎扎實，可以挑戰更有深度的題目。' : p >= 70 ? '整體表現良好，大部分觀念已經掌握，少數單元再加強就更穩。'
+    : p >= 50 ? '基本觀念大致有，但有幾個單元還不熟，照下面的學習計畫複習會明顯進步。' : '目前多個單元還不熟，建議從課本基本觀念重新複習，一次專心一個單元。';
+
+  // 最需加強：答錯最多的單元（同分時答對率低的優先），最多 3 個
+  function weakUnits(s) {
+    const L = [];
+    for (const d in s.dom) for (const u in s.dom[d].units) { const U = s.dom[d].units[u]; if (U.wrong.length) L.push({ d, u, ...U }); }
+    return L.sort((a, b) => b.wrong.length - a.wrong.length || a.ok / a.n - b.ok / b.n).slice(0, 3);
+  }
+  function plan(t, s, weak) {
+    const order = Object.keys(s.dom).sort((a, b) => s.dom[a].pct - s.dom[b].pct);
+    const w = weak.map(x => x.u);
+    return [
+      ['第 1 週', `重新學習「${w[0] || order[0]}」`, `回到課本，把${w[0] ? '這個單元' : '這個能力'}的觀念和例題再看一次，訂正本次錯題並說出錯在哪裡。${adv(t, weak[0] ? weak[0].d : order[0])}`],
+      ['第 2 週', `加強「${w[1] || order[1] || order[0]}」`, `每天練習 3～5 題同類型題目，做完馬上對答案，錯的題目寫下正確想法。`],
+      ['第 3 週', `練習「${w[2] || order[2] || order[0]}」＋混合題`, `把前兩週的單元混在一起練習，練習看到題目先判斷是哪一種題型。`],
+      ['第 4 週', '總複習＋再測一次', `把 4 週的錯題本從頭再做一次，再做一次這份測驗，對照兩次的能力表現看進步。`]
+    ];
+  }
+
+  // 雷達圖（能力 ≥3 個）；答對率 0～100
+  function radar(s) {
+    const ks = Object.keys(s.dom), n = ks.length, R = 110, cx = 170, cy = 150;
+    const pt = (i, r) => [cx + r * Math.sin(2 * Math.PI * i / n), cy - r * Math.cos(2 * Math.PI * i / n)];
+    const poly = r => ks.map((_, i) => pt(i, r).join(',')).join(' ');
+    let g = [20, 40, 60, 80, 100].map(v => `<polygon points="${poly(R * v / 100)}" fill="none" stroke="#d5dbe3" stroke-width="1"/>`).join('');
+    g += ks.map((_, i) => `<line x1="${cx}" y1="${cy}" x2="${pt(i, R)[0]}" y2="${pt(i, R)[1]}" stroke="#d5dbe3"/>`).join('');
+    g += `<polygon points="${ks.map((k, i) => pt(i, R * Math.max(s.dom[k].pct, 3) / 100).join(',')).join(' ')}" fill="rgba(47,111,176,.25)" stroke="#2f6fb0" stroke-width="2.5"/>`;
+    g += ks.map((k, i) => { const [x, y] = pt(i, R * Math.max(s.dom[k].pct, 3) / 100); return `<circle cx="${x}" cy="${y}" r="4" fill="#2f6fb0"/>`; }).join('');
+    g += ks.map((k, i) => { const [x, y] = pt(i, R + 22), a = x < cx - 5 ? 'end' : x > cx + 5 ? 'start' : 'middle';
+      return `<text x="${x}" y="${y + 5}" text-anchor="${a}" font-size="15" fill="#1f2933">${k.length > 6 ? k.slice(0, 6) + '…' : k} ${s.dom[k].pct}%</text>`; }).join('');
+    return `<svg viewBox="-95 0 530 300" class="radar" role="img" aria-label="各能力答對率雷達圖">${g}</svg>`;
+  }
+  const light = p => `<span class="light ${level(p)[2]}"></span>`;
 
   function reportText(t, rec, s, mode) {
-    const L = [`高年級國英數學科能力測驗　${t.title}`, `代號：${rec.code}　日期：${dstr(rec.end)}　作答時間：約 ${mins(rec)} 分鐘`, `得分：${s.pct} 分（答對 ${s.ok}/${s.n} 題）`, '', '各能力表現：'];
-    for (const d in s.dom) { const x = s.dom[d], p = Math.round(x.ok / x.n * 100); L.push(`・${d}：${x.ok}/${x.n}（${p}%）${level(p)[0]}`); }
-    const weak = Object.keys(s.dom).filter(d => s.dom[d].ok / s.dom[d].n < 0.6);
-    if (mode == 'parent') { L.push('', '建議：'); (weak.length ? weak : Object.keys(s.dom).slice(0, 1)).forEach(d => L.push(`・${d}：${adv(t, d)}`)); }
-    else if (s.wrong.length) L.push('', '答錯的題目：第 ' + s.wrong.map(k => k + 1).join('、') + ' 題');
+    const weak = weakUnits(s);
+    const L = [`【高年級國英數學科能力測驗】${t.title}`, `代號：${rec.code}　日期：${dstr(rec.end)}　作答約 ${mins(rec)} 分鐘`, `總分：${s.pct} 分（答對 ${s.ok}/${s.n} 題）`, overall(s.pct), '', '各能力表現：'];
+    for (const d in s.dom) L.push(`${{ g: '🟢', y: '🟡', r: '🔴' }[level(s.dom[d].pct)[2]]} ${d}：${s.dom[d].ok}/${s.dom[d].n}（${s.dom[d].pct}%）${level(s.dom[d].pct)[0]}`);
+    if (weak.length) { L.push('', '最需加強：'); weak.forEach((w, i) => L.push(`${i + 1}. ${w.u}（${w.d}）：答錯第 ${w.wrong.map(k => k + 1).join('、')} 題`)); }
+    if (mode == 'parent') { L.push('', '4 週學習計畫：'); plan(t, s, weak).forEach(p => L.push(`${p[0]}：${p[1]}`)); }
+    else if (s.wrong.length) L.push('', '要訂正的題目：第 ' + s.wrong.map(k => k + 1).join('、') + ' 題');
     return L.join('\n');
   }
 
   // ---------- 報告 ----------
   function report(t, rec, mode, opts = {}) {
-    const s = score(t, rec);
-    const weak = Object.keys(s.dom).filter(d => s.dom[d].ok / s.dom[d].n < 0.6);
-    const strong = Object.keys(s.dom).filter(d => s.dom[d].ok / s.dom[d].n >= 0.8);
-    document.title = `${rec.code}_${t.title.replace(/\s|　/g, '')}_${dstr(rec.end)}_${mode == 'parent' ? '家長版' : '學生版'}`;
+    const s = score(t, rec), weak = weakUnits(s), P = mode == 'parent';
+    const keys = Object.keys(s.dom);
+    const strong = keys.filter(d => s.dom[d].pct >= 80);
+    const mid = keys.filter(d => s.dom[d].pct >= 60 && s.dom[d].pct < 80);
+    const low = keys.filter(d => s.dom[d].pct < 60);
+    document.title = `${rec.code}_${t.title.replace(/\s|　/g, '')}_${dstr(rec.end)}_${P ? '家長版' : '學生版'}`;
     $('#topinfo').textContent = '';
-    const domRows = Object.keys(s.dom).map(d => { const x = s.dom[d], p = Math.round(x.ok / x.n * 100), [lv, c] = level(p);
-      return `<tr><td>${d}</td><td>${x.ok}/${x.n}</td><td><div class="bar"><i style="width:${p}%"></i></div></td><td>${p}%</td><td class="${c}">${lv}</td></tr>`; }).join('');
-    const difRow = ['易', '中', '難'].filter(v => s.dif[v].n).map(v => `${v}：${s.dif[v].ok}/${s.dif[v].n}`).join('　');
-    const wrongList = s.wrong.map(k => { const q = t.items[k], a = rec.ans[k];
-      return `<tr><td>${k + 1}</td><td>${q.d}</td><td>${fmt(q.s.length > 80 ? q.s.slice(0, 80) + '…' : q.s)}</td><td>${a == null ? '未答' : 'ABCD'[a]}</td><td>${'ABCD'[q.a]}</td></tr>`; }).join('');
+    const bp = t.blueprint || {};
+    const bpTxt = keys.map(d => `${d} ${s.dom[d].n} 題`).join('、');
+    const difTxt = ['易', '中', '難'].filter(v => s.dif[v].n).map(v => `${v} ${s.dif[v].n} 題`).join('、');
+    const domRows = keys.map(d => { const x = s.dom[d], [lv, c] = level(x.pct);
+      return `<tr><td>${light(x.pct)} ${d}</td><td>${x.ok}/${x.n}</td><td><div class="bar"><i style="width:${x.pct}%"></i></div></td><td>${x.pct}%</td><td class="${c}">${lv}</td></tr>`; }).join('');
+    const difRows = ['易', '中', '難'].filter(v => s.dif[v].n).map(v => { const x = s.dif[v], p = Math.round(x.ok / x.n * 100);
+      return `<tr><td>${v}</td><td>${x.ok}/${x.n}</td><td><div class="bar"><i style="width:${p}%"></i></div></td><td>${p}%</td></tr>`; }).join('');
+    const unitRows = keys.map(d => Object.entries(s.dom[d].units).map(([u, U]) => { const p = Math.round(U.ok / U.n * 100);
+      return `<tr><td>${d}</td><td>${esc(u)}</td><td>${U.ok}/${U.n}</td><td>${light(p)}</td>${P ? `<td>${esc(U.p || '—')}</td>` : ''}</tr>`; }).join('')).join('');
+    const weakCards = weak.map((w, i) => `
+      <div class="weak"><div class="wt"><span class="no">${i + 1}</span><b>${esc(w.u)}</b><span class="hint">　${w.d}｜答對 ${w.ok}/${w.n}${w.p ? '｜學習表現 ' + esc(w.p) : ''}</span></div>
+        ${w.wrong.map(k => { const q = t.items[k], a = rec.ans[k];
+          return `<div class="wq"><div class="st"><b>第 ${k + 1} 題</b>　${fmt(q.s)}</div>
+            <div class="wa">你的答案：<b class="lv-c">${a == null ? '未作答' : 'ABCD'[a] + '　' + fmt(q.c[a])}</b>　　正確答案：<b class="lv-a">${'ABCD'[q.a]}　${fmt(q.c[q.a])}</b></div>
+            ${a != null && q.m && q.m[a] ? `<div class="mis">可能的迷思：${esc(q.m[a])}</div>` : ''}</div>`; }).join('')}
+        <div class="tip">複習建議：${adv(t, w.d)}</div></div>`).join('');
+    const review = t.items.map((q, k) => { const a = rec.ans[k], r = a === q.a;
+      return P ? `<tr class="${r ? '' : 'bad'}"><td>${k + 1}</td><td>${q.d}</td><td>${esc(q.u || '')}</td><td>${q.v}</td><td>${a == null ? '未答' : 'ABCD'[a]}</td><td>${'ABCD'[q.a]}</td><td>${r ? '○' : '✕'}</td></tr>`
+        : `<div class="rv ${r ? 'ok' : 'bad'}"><div class="rh"><b>第 ${k + 1} 題</b><span>${r ? '○ 答對' : '✕ 答錯'}</span><span class="hint">${q.d}｜${q.v}</span></div>
+          ${q.g && t.stimuli[q.g] && t.items.findIndex(x => x.g == q.g) == k ? `<div class="rp">${t.stimuli[q.g].imgs.map(p => `<img src="${p}" alt="題組圖片">`).join('')}${fmt(t.stimuli[q.g].text)}</div>` : ''}
+          <div class="q">${fmt(q.s)}</div>
+          <ol class="rc">${q.c.map((c, j) => `<li class="${j == q.a ? 'right' : ''} ${j === a && !r ? 'mine' : ''}"><b>${'ABCD'[j]}</b> ${fmt(c)}${j == q.a ? '　← 正確答案' : ''}${j === a && !r ? '　← 你的答案' : ''}</li>`).join('')}</ol></div>`; }).join('');
     $('#app').innerHTML = `
       <div class="tabs noprint">
-        <button class="btn ${mode == 'student' ? '' : 'sub'}" id="tS">學生版</button>
-        <button class="btn ${mode == 'parent' ? '' : 'sub'}" id="tP">家長版</button>
+        <button class="btn ${P ? 'sub' : ''}" id="tS">學生版</button>
+        <button class="btn ${P ? '' : 'sub'}" id="tP">家長版</button>
       </div>
-      <div class="card rep">
-        <h1>${mode == 'parent' ? '學習診斷報告（家長版）' : '我的測驗結果'}</h1>
+      <div class="card rep head">
         <div class="hint">高年級國英數學科能力測驗</div>
-        <div class="kv" style="margin-top:10px"><b>範圍科目</b><span>${t.title}</span><b>學生代號</b><span>${esc(rec.code)}</span><b>測驗日期</b><span>${dstr(rec.end)}</span><b>作答時間</b><span>約 ${mins(rec)} 分鐘</span></div>
-        <div class="row" style="margin-top:10px;align-items:baseline"><span class="score">${s.pct}</span><span>分　答對 ${s.ok}／${s.n} 題</span></div>
-        <div class="hint">難度別答對：${difRow}</div>
+        <h1>${P ? '學習診斷報告（家長版）' : '我的學習診斷報告'}</h1>
+        <div class="sum">
+          <div class="big"><div class="score">${s.pct}<small> 分</small></div><div>答對 ${s.ok}／${s.n} 題</div><div class="${level(s.pct)[1]}">${light(s.pct)} ${level(s.pct)[0]}</div></div>
+          <div class="kv"><b>範圍科目</b><span>${t.title}</span><b>學生代號</b><span>${esc(rec.code)}</span><b>測驗日期</b><span>${dstr(rec.end)}</span><b>作答時間</b><span>約 ${mins(rec)} 分鐘</span></div>
+        </div>
+        <p class="ov">${overall(s.pct)}</p>
+        <div class="chips">
+          <div class="chip g"><b>已掌握</b>${strong.join('、') || '—'}</div>
+          <div class="chip y"><b>尚可</b>${mid.join('、') || '—'}</div>
+          <div class="chip r"><b>需加強</b>${low.join('、') || '—'}</div>
+        </div>
       </div>
-      <div class="card"><h2>各能力表現</h2>
-        <table><tr><th>能力</th><th>答對</th><th style="width:30%">表現</th><th>答對率</th><th>等級</th></tr>${domRows}</table>
-        <div class="hint" style="margin-top:6px">等級：答對率 80% 以上精熟、60～79% 尚可、未滿 60% 需加強。</div>
+      <div class="card"><h2>一、能力總覽</h2>
+        <div class="two">${keys.length >= 3 ? radar(s) : ''}
+          <div><table><tr><th>能力</th><th>答對</th><th style="width:28%">表現</th><th>答對率</th><th>燈號</th></tr>${domRows}</table>
+          <div class="hint" style="margin-top:6px">🟢 80% 以上精熟　🟡 60～79% 尚可　🔴 未滿 60% 需加強</div>
+          <h3>難度別表現</h3><table><tr><th>難度</th><th>答對</th><th style="width:40%">表現</th><th>答對率</th></tr>${difRows}</table></div>
+        </div>
       </div>
-      ${mode == 'parent' ? `
-      <div class="card"><h2>表現說明與建議</h2>
-        ${strong.length ? `<p><b>表現穩定：</b>${strong.join('、')}。</p>` : ''}
-        ${weak.length ? `<p><b>建議加強：</b>${weak.join('、')}。</p>` + weak.map(d => `<p>・<b>${d}</b>：${adv(t, d)}</p>`).join('') : '<p>各能力都達到尚可以上，請維持每天複習的習慣。</p>'}
-        <p class="hint">本測驗依課本範圍出題，結果反映這次作答的表現，可作為複習方向參考。</p>
+      <div class="card"><h2>二、${P ? '最需加強的 3 個單元' : '我要加強的地方'}</h2>
+        ${weak.length ? weakCards : '<p>全部答對，每個單元都掌握得很好！</p>'}
+      </div>
+      <div class="card"><h2>三、各單元表現${P ? '與學習表現對應' : ''}</h2>
+        <table><tr><th>能力</th><th>單元</th><th>答對</th><th>燈號</th>${P ? '<th>學習表現代碼</th>' : ''}</tr>${unitRows}</table>
+        ${P ? '<div class="hint" style="margin-top:6px">學習表現代碼是十二年國教課綱的編號，可對照學校課程；沒有代碼的題目標「—」。</div>' : ''}
+      </div>
+      ${P ? `<div class="card"><h2>四、4 週學習計畫</h2>
+        <div class="plan">${plan(t, s, weak).map(p => `<div class="wk"><div class="wn">${p[0]}</div><b>${esc(p[1])}</b><div>${esc(p[2])}</div></div>`).join('')}</div>
+        <p class="hint">家長可以每週花 10 分鐘，請孩子說說這週學了什麼、錯題為什麼錯，比多做題目更有效。</p>
+      </div>
+      <div class="card"><h2>五、逐題回顧</h2>
+        <table class="rvt"><tr><th>題</th><th>能力</th><th>單元</th><th>難度</th><th>作答</th><th>正解</th><th>結果</th></tr>${review}</table>
       </div>` : `
-      <div class="card"><h2>${s.wrong.length ? '答錯的題目（訂正看這裡）' : '全部答對，太厲害了！'}</h2>
-        ${s.wrong.length ? `<table><tr><th>題</th><th>能力</th><th>題目</th><th>你的答案</th><th>正確答案</th></tr>${wrongList}</table>` : ''}
-      </div>`}
+      <div class="card"><h2>四、逐題回顧（訂正看這裡）</h2>${review}</div>`}
+      <div class="card"><h2>${P ? '六' : '五'}、測驗說明</h2>
+        <p class="hint">本卷共 ${s.n} 題選擇題：${bpTxt}；難度 ${difTxt}。題目依課本範圍出題，難度為題庫原始標記、尚未經過試測校準，結果反映這次作答的表現，可作為複習方向參考。</p>
+      </div>
       <div class="card noprint"><div class="row">
-        <button class="btn" id="copy">一鍵複製文字</button>
+        <button class="btn" id="copy">一鍵複製給家長</button>
         <button class="btn sub" id="print">列印／存成 PDF</button>
         ${opts.back ? '<button class="btn sub" id="back">回清單</button>' : '<button class="btn sub" id="home">回首頁</button>'}
         <span class="hint" id="cmsg"></span></div>
         <div class="hint" style="margin-top:8px">存成 PDF：按「列印／存成 PDF」，印表機選「另存為 PDF」，檔名會自動帶代號、科目和日期。</div>
-        ${opts.sent ? `<div class="hint">${opts.sent}</div>` : ''}
       </div>`;
     $('#tS').onclick = () => report(t, rec, 'student', opts);
     $('#tP').onclick = () => report(t, rec, 'parent', opts);
-    $('#copy').onclick = () => { const txt = reportText(t, rec, s, mode);
+    $('#copy').onclick = () => { const txt = reportText(t, rec, s, 'parent');
       (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => $('#cmsg').textContent = '已複製，可以貼到 LINE。')
         .catch(() => { const a = document.createElement('textarea'); a.value = txt; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); $('#cmsg').textContent = '已複製。'; }); };
     $('#print').onclick = () => window.print();
     if (opts.back) $('#back').onclick = opts.back; else $('#home').onclick = () => { document.title = '高年級國英數學科能力測驗'; home(); };
     window.scrollTo(0, 0);
-    if (!opts.back && !opts.sentTried) { opts.sentTried = true; }
   }
 
   // ---------- 回收成績 ----------
