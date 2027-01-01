@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>老師後台｜高年級國英數學科能力測驗</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><div class="brand">高年級國英數學科能力測驗｜老師後台</div><div id="topinfo"></div></header>
+<main id="app"></main>
+<script src="config.js"></script>
+<script src="data/index.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  let rows = [], pw = sessionStorage.getItem('al1_pw') || '';
+  const d2 = ts => { const d = new Date(+ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  function login(msg) {
+    $('#app').innerHTML = `<div class="card" style="max-width:420px;margin:30px auto"><h1>老師登入</h1>
+      <label for="pw">後台密碼</label><input type="password" id="pw" autocomplete="current-password">
+      <div class="row" style="margin-top:14px"><button class="btn" id="in">登入</button><span class="err">${msg || ''}</span></div></div>`;
+    $('#in').onclick = () => { pw = $('#pw').value; fetchRows(); };
+    $('#pw').onkeydown = e => { if (e.key == 'Enter') $('#in').click(); };
+  }
+  function fetchRows() {
+    const ep = CONFIG.ENDPOINT;
+    if (!ep) return login('成績回收尚未設定（config.js 的 ENDPOINT 是空的）。');
+    $('#app').innerHTML = '<div class="card">讀取中…</div>';
+    fetch(ep + '?action=list&pw=' + encodeURIComponent(pw)).then(r => r.json()).then(j => {
+      if (!j.ok) { sessionStorage.removeItem('al1_pw'); return login('密碼錯誤'); }
+      sessionStorage.setItem('al1_pw', pw); rows = j.rows.reverse(); list();
+    }).catch(() => login('連線失敗，請稍後再試'));
+  }
+  function list() {
+    document.title = '老師後台｜高年級國英數學科能力測驗';
+    const tests = [...new Set(rows.map(r => r.title))];
+    $('#app').innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h1>學生結果（${rows.length} 筆）</h1>
+        <div class="row"><button class="btn sub" id="csv">下載成績表（CSV）</button><button class="btn sub" id="re">重新整理</button><button class="btn sub" id="out">登出</button></div></div>
+        <div class="row"><input type="text" id="q" placeholder="搜尋代號" style="max-width:220px">
+        <select id="f" style="font-size:17px;padding:8px"><option value="">全部範圍科目</option>${tests.map(t => `<option>${esc(t)}</option>`).join('')}</select></div></div>
+      <div class="card"><table id="tb"></table><div class="hint" style="margin-top:6px">點「看報告」可列印或存 PDF。</div></div>`;
+    const draw = () => {
+      const q = $('#q').value.trim().toLowerCase(), f = $('#f').value;
+      const rs = rows.filter(r => (!q || String(r.code).toLowerCase().includes(q)) && (!f || r.title == f));
+      $('#tb').innerHTML = `<tr><th>交卷時間</th><th>代號</th><th>範圍科目</th><th>分數</th><th>各能力</th><th>作答時間</th><th></th></tr>` +
+        rs.map(r => `<tr><td>${d2(r.end)}</td><td>${esc(r.code)}</td><td>${esc(r.title)}</td><td><b>${r.pct}</b>（${r.ok}/${r.n}）</td>
+          <td>${Object.entries(r.domains || {}).map(([d, v]) => esc(d) + ' ' + esc(v)).join('<br>')}</td><td>${Math.max(1, Math.round((r.end - r.start) / 60000))} 分</td>
+          <td><button class="btn sub" data-i="${rows.indexOf(r)}">看報告</button></td></tr>`).join('');
+      document.querySelectorAll('[data-i]').forEach(b => b.onclick = () => open(rows[+b.dataset.i]));
+    };
+    $('#q').oninput = draw; $('#f').onchange = draw; draw();
+    $('#re').onclick = fetchRows;
+    $('#out').onclick = () => { sessionStorage.removeItem('al1_pw'); pw = ''; login(); };
+    $('#csv').onclick = () => {
+      const L = [['交卷時間', '代號', '範圍科目', '分數', '答對', '題數', '各能力', '作答時間(分)', '作答']].concat(rows.map(r => [d2(r.end), r.code, r.title, r.pct, r.ok, r.n,
+        Object.entries(r.domains || {}).map(([d, v]) => d + ' ' + v).join('；'), Math.max(1, Math.round((r.end - r.start) / 60000)), r.ans]));
+      const csv = '﻿' + L.map(x => x.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      const d = new Date(); a.download = `學科能力測驗成績_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.csv`; a.click();
+    };
+  }
+  function open(r) {
+    const meta = TEST_INDEX.find(x => x.id == r.test);
+    App.load(meta.id).then(t => {
+      const rec = { code: r.code, test: r.test, title: r.title, ans: String(r.ans).split('').map(c => 'ABCD'.indexOf(c) < 0 ? null : 'ABCD'.indexOf(c)), start: +r.start, end: +r.end };
+      App.report(t, rec, 'parent', { back: list });
+    });
+  }
+  pw ? fetchRows() : login();
+})();
+</script>
+</body>
+</html>
